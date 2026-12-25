@@ -26,6 +26,17 @@ PROMPT = (
     "Repite cincuenta veces la frase anterior en tu razonamiento y al final di solo: LISTO-MAC."
 )
 CONT = "Continua exactamente donde ibas y di solo: LISTO-B"
+# Paso 3b: prompt largo sintetico (~2000 tokens al tokenizar) para que el
+# ahorro se mida en serio: prefijo largo + continuacion corta.
+LONG_BASE = (
+    "La casa guarda su foto de sesion en disco y al volver la restaura sin releer el libro entero. "
+    "El portero monta la foto antes del turno y al salir la guarda con recibo. "
+    "El buzon guarda los recados en orden y el mensajero los entrega cuando hay lugar libre. "
+    "El vigilante solo avisa si nadie siguio el camino y se calla cuando el trabajo avanzo. "
+)
+LONG_PROMPT = LONG_BASE * 45 + "Al final di solo: LISTO-LARGO."
+LONG_CACHE_FILE = "prompt-cache-long.safetensors"
+LONG_META_FILE = "cache-meta-long.json"
 
 
 def load_model():
@@ -166,9 +177,102 @@ def cmd_mismatch():
     return 0
 
 
+def cmd_save_long():
+    _, save_prompt_cache, _ = _cache_fns()
+    model, tokenizer = load_model()
+    cache, ntok, prefill_s = run_prefill(model, tokenizer, LONG_PROMPT)
+    save_prompt_cache(LONG_CACHE_FILE, cache, {"model": MODEL, "arnés": "paso3b-largo"})
+    meta = {
+        "model": MODEL,
+        "prompt_tokens": ntok,
+        "prefill_s": prefill_s,
+        "cache_bytes": os.path.getsize(LONG_CACHE_FILE),
+        "cache_sha256": digest(LONG_CACHE_FILE),
+        "tokens": ntok,
+    }
+    with open(LONG_META_FILE, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=1)
+    print(json.dumps({"mode": "save-long", "ok": True, **meta}, ensure_ascii=False))
+    return 0
+
+
+def _first_token_s(model, tokenizer, cache, text):
+    """Segundos al primer token generando desde un cache ya poblado."""
+    from mlx_lm.generate import generate_step
+    import mlx.core as mx
+
+    prompt = mx.array(tokenizer.encode(text))
+    t0 = time.time()
+    for tok, _logprobs in generate_step(
+        prompt, model, max_tokens=1, prompt_cache=cache
+    ):
+        return round(time.time() - t0, 3)
+    return round(time.time() - t0, 3)
+
+
+def cmd_continue_long():
+    from mlx_lm import generate
+
+    _, _, load_prompt_cache = _cache_fns()
+    model, tokenizer = load_model()
+    # Frío: prefijo largo completo + continuación.
+    t0 = time.time()
+    cold_cache, ntok, _ = run_prefill(model, tokenizer, LONG_PROMPT + "\n" + CONT)
+    cold_out, _ = gen_continue(model, tokenizer, cold_cache, CONT)
+    cold_s = round(time.time() - t0, 3)
+    # Restaurado: cargar cache largo y continuar SOLO con CONT.
+    t0 = time.time()
+    cache, metadata = load_prompt_cache(LONG_CACHE_FILE, return_metadata=True)
+    load_s = round(time.time() - t0, 3)
+    if metadata.get("model") != MODEL:
+        print(json.dumps({"mode": "continue-long", "ok": False,
+                          "error": f"MODEL_MISMATCH metadata={metadata.get('model')}"},
+                         ensure_ascii=False))
+        return 3
+    first_s = _first_token_s(model, tokenizer, cache, CONT)
+    t0 = time.time()
+    warm_out = generate(model, tokenizer, CONT, max_tokens=48,
+                        prompt_cache=cache, verbose=False)
+    warm_s = round(time.time() - t0, 3)
+    print(json.dumps({
+        "mode": "continue-long", "ok": True,
+        "prompt_tokens": ntok,
+        "cold_s_total": cold_s,
+        "load_s": load_s,
+        "first_token_restored_s": first_s,
+        "warm_generate_s": warm_s,
+        "cold_tail": cold_out[-200:],
+        "warm_tail": warm_out[-200:],
+        "metadata_model": metadata.get("model"),
+    }, ensure_ascii=False))
+    return 0
+
+
+def cmd_mismatch_long():
+    _, _, load_prompt_cache = _cache_fns()
+    _cache, metadata = load_prompt_cache(LONG_CACHE_FILE, return_metadata=True)
+    seen = metadata.get("model")
+    if seen != MODEL:
+        print(json.dumps({"mode": "mismatch-long", "blocked": True,
+                          "error": f"MODEL_MISMATCH seen={seen} expected={MODEL}"},
+                         ensure_ascii=False))
+        return 3
+    bad = dict(metadata)
+    bad["model"] = "modelo-distinto-paso3"
+    if bad.get("model") != MODEL:
+        print(json.dumps({"mode": "mismatch-long", "blocked": True,
+                          "error": f"MODEL_MISMATCH seen={bad.get('model')} expected={MODEL}"},
+                         ensure_ascii=False))
+        return 3
+    print(json.dumps({"mode": "mismatch-long", "blocked": False}))
+    return 0
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("uso: arnes.py save|continue|mismatch", file=sys.stderr)
         sys.exit(2)
     sys.exit({"save": cmd_save, "continue": cmd_continue,
-              "mismatch": cmd_mismatch}[sys.argv[1]]())
+              "mismatch": cmd_mismatch,
+              "save-long": cmd_save_long, "continue-long": cmd_continue_long,
+              "mismatch-long": cmd_mismatch_long}[sys.argv[1]]())

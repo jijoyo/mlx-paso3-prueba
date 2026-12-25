@@ -1,0 +1,35 @@
+name: paso3b-mlx-largo
+
+on:
+  workflow_dispatch:
+
+jobs:
+  prueba-larga:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar mlx-lm
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install mlx-lm
+          system_profiler SPHardwareDataType | head -20
+          sw_vers
+      - name: Guardar cache largo (proceso A)
+        run: python3 arnes.py save-long
+      - name: Restaurar y continuar largo (proceso B, nuevo)
+        run: python3 arnes.py continue-long
+      - name: Candado de modelo distinto (largo)
+        run: python3 arnes.py mismatch-long
+      - name: Subir evidencia larga
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paso3b-evidencia
+          path: |
+            cache-meta-long.json
+            prompt-cache-long.safetensors
+          retention-days: 7
