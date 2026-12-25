@@ -34,9 +34,24 @@ def load_model():
     return load(MODEL)
 
 
+def _cache_fns():
+    try:
+        from mlx_lm.models.cache import (
+            load_prompt_cache,
+            make_prompt_cache,
+            save_prompt_cache,
+        )
+    except ImportError:  # versiones donde sí se reexportan en la raíz
+        from mlx_lm import load_prompt_cache, make_prompt_cache, save_prompt_cache  # type: ignore
+
+    return make_prompt_cache, save_prompt_cache, load_prompt_cache
+
+
 def run_prefill(model, tokenizer, prompt_text):
     """Corre el prompt por generate_step con max_tokens=0 para poblar el cache."""
-    from mlx_lm import generate_step, make_prompt_cache
+    from mlx_lm.generate import generate_step
+
+    make_prompt_cache, _, _ = _cache_fns()
 
     prompt = tokenizer.encode(prompt_text)
     cache = make_prompt_cache(model)
@@ -69,7 +84,7 @@ def median(xs):
 
 
 def cmd_save():
-    from mlx_lm import save_prompt_cache
+    _, save_prompt_cache, _ = _cache_fns()
 
     model, tokenizer = load_model()
     cache, ntok, prefill_s = run_prefill(model, tokenizer, PROMPT)
@@ -89,7 +104,9 @@ def cmd_save():
 
 
 def cmd_continue():
-    from mlx_lm import generate, load_prompt_cache
+    from mlx_lm import generate
+
+    _, _, load_prompt_cache = _cache_fns()
 
     model, tokenizer = load_model()
     # frío: mismo prompt completo + continuación
@@ -125,7 +142,7 @@ def cmd_continue():
 
 
 def cmd_mismatch():
-    from mlx_lm import load_prompt_cache
+    _, _, load_prompt_cache = _cache_fns()
 
     cache, metadata = load_prompt_cache(CACHE_FILE, return_metadata=True)
     seen = metadata.get("model")
