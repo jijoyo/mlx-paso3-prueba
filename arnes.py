@@ -53,7 +53,9 @@ def run_prefill(model, tokenizer, prompt_text):
 
     make_prompt_cache, _, _ = _cache_fns()
 
-    prompt = tokenizer.encode(prompt_text)
+    import mlx.core as mx
+
+    prompt = mx.array(tokenizer.encode(prompt_text))
     cache = make_prompt_cache(model)
     t0 = time.time()
     for _ in generate_step(prompt, model, max_tokens=0, prompt_cache=cache):
