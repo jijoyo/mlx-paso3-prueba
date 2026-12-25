@@ -1,0 +1,38 @@
+name: paso3-mlx-cache
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  prueba:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar mlx-lm
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install mlx-lm
+          python3 -c "import mlx; print('mlx', mlx.__version__ if hasattr(mlx,'__version__') else 'ok')"
+          system_profiler SPHardwareDataType | head -20
+          sw_vers
+      - name: Guardar cache (proceso A)
+        run: python3 arnes.py save
+      - name: Restaurar y continuar (proceso B, nuevo)
+        run: python3 arnes.py continue
+      - name: Candado de modelo distinto
+        run: python3 arnes.py mismatch
+      - name: Subir evidencia
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paso3-evidencia
+          path: |
+            cache-meta.json
+            prompt-cache.safetensors
+          retention-days: 7
